@@ -47,8 +47,8 @@ async function resolveItems(lokasi: string, rawItems: unknown): Promise<StokOpna
 
 async function applyAdjustments(lokasi: string, items: StokOpnameItem[]) {
   for (const item of items) {
-    if (item.selisih === 0) continue;
-
+    // No early-out on selisih === 0: the counted lokasi can already match while the flat `stok`
+    // has drifted from it, and an opname is exactly the moment to bring the two back together.
     await barangStore.updateWithLock(item.itemId, (current) => {
       const hasLokasiEntry = current.stokLokasi.some((sl) => sl.lokasi === lokasi && sl.satuan === item.satuan);
       const stokLokasi = hasLokasiEntry
@@ -57,7 +57,10 @@ async function applyAdjustments(lokasi: string, items: StokOpnameItem[]) {
           )
         : [...current.stokLokasi, { satuan: item.satuan as Satuan, lokasi, jumlah: item.stokFisik }];
 
-      return { stok: current.stok + item.selisih, stokLokasi };
+      // `stok` is the sum of Stok per Lokasi rather than `stok + selisih`: selisih is measured
+      // against the lokasi figure, so adding it to an already-drifted flat total kept the gap
+      // between the Barang list and Stok Opname forever.
+      return { stok: stokLokasi.reduce((sum, sl) => sum + sl.jumlah, 0), stokLokasi };
     });
   }
 }

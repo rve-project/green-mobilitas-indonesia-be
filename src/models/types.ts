@@ -245,6 +245,9 @@ export interface ReturItem {
   nama: string;
   qty: number;
   hargaSatuan: number;
+  /** Copied from the invoice line, so the returned qty goes back to the same Stok per Lokasi. */
+  lokasi?: string;
+  satuan?: string;
 }
 
 export type StatusRetur = "draft" | "ongoing" | "selesai";

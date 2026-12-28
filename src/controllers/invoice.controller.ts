@@ -52,23 +52,24 @@ async function buildItems(rawItems: unknown): Promise<InvoiceItem[]> {
     const diskonPersen = Number(input.diskonPersen) || 0;
     const diskonRp = Number(input.diskonRp) || 0;
     const hargaOverride = Number(input.hargaSatuan) > 0 ? Number(input.hargaSatuan) : undefined;
-    const lokasi = input.lokasi || undefined;
-
     if (input.tipe === "barang") {
       const barang = await barangStore.findById(input.itemId);
       if (!barang) throw new ApiError(400, `Barang dengan id ${input.itemId} tidak ditemukan`);
+      const satuan = input.satuan || barang.satuan;
       result.push({
         tipe: "barang",
         itemId: barang.id,
         nama: barang.nama,
         kode: barang.kode,
-        satuan: input.satuan || barang.satuan,
+        satuan,
         qty,
         hargaSatuan: hargaOverride ?? barang.hargaJual,
         diskonTipe,
         diskonPersen,
         diskonRp,
-        lokasi,
+        // Lokasi used to be optional here, and a barang line saved without one only reduced the
+        // flat `stok` -- leaving Stok per Lokasi (what Stok Opname shows) permanently higher.
+        lokasi: input.lokasi || defaultLokasiOf(barang.stokLokasi, satuan),
       });
       continue;
     }
@@ -90,11 +91,20 @@ async function buildItems(rawItems: unknown): Promise<InvoiceItem[]> {
   return result;
 }
 
+/** The location a barang line should draw from when the caller didn't pick one: wherever the
+ * most stock of that unit is recorded. Undefined if the barang has no entry for that unit, in
+ * which case there's nothing per-location to subtract from anyway. */
+function defaultLokasiOf(stokLokasi: { satuan: string; lokasi: string; jumlah: number }[], satuan: string) {
+  const entries = stokLokasi.filter((sl) => sl.satuan === satuan);
+  if (entries.length === 0) return undefined;
+  return entries.reduce((best, sl) => (sl.jumlah > best.jumlah ? sl : best)).lokasi;
+}
+
 /** Bumps stokLokasi[lokasi+satuan] by delta (negative to subtract), creating the entry if it
  * doesn't exist yet (only when delta is positive -- subtracting from a location that was never
  * recorded is a safe no-op rather than going negative). Mirrors pembelian.controller.ts's helper
  * of the same name. */
-function adjustStokLokasi(
+export function adjustStokLokasi(
   stokLokasi: { satuan: Satuan; lokasi: string; rak?: string; jumlah: number; stokMinimum?: number; stokMaksimum?: number }[],
   lokasi: string,
   satuan: string,

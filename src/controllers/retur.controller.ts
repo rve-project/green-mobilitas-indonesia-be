@@ -3,7 +3,7 @@ import { SqliteStore } from "../utils/sqliteStore";
 import { generateKode } from "../utils/kodeGenerator";
 import { Retur, ReturItem, StatusRetur } from "../models/types";
 import { ApiError } from "../middlewares/errorHandler";
-import { computeStatusPembayaran, invoiceNetTotal, invoiceStore } from "./invoice.controller";
+import { adjustStokLokasi, computeStatusPembayaran, invoiceNetTotal, invoiceStore } from "./invoice.controller";
 import { barangStore } from "./barang.controller";
 import { pelangganStore } from "./pelanggan.controller";
 
@@ -26,13 +26,26 @@ async function resolveItems(invoiceId: string, rawItems: unknown): Promise<Retur
     }
     const qty = Number(input.qty) || 1;
 
-    return { itemId: invoiceItem.itemId, nama: invoiceItem.nama, qty, hargaSatuan: invoiceItem.hargaSatuan };
+    return {
+      itemId: invoiceItem.itemId,
+      nama: invoiceItem.nama,
+      qty,
+      hargaSatuan: invoiceItem.hargaSatuan,
+      lokasi: invoiceItem.lokasi,
+      satuan: invoiceItem.satuan,
+    };
   });
 }
 
 async function restockItems(items: ReturItem[]) {
   for (const item of items) {
-    await barangStore.updateWithLock(item.itemId, (current) => ({ stok: current.stok + item.qty }));
+    // Used to bump only the flat `stok`, so every retur left Stok per Lokasi (what Stok Opname
+    // shows) lower than the Barang list by the returned qty.
+    await barangStore.updateWithLock(item.itemId, (current) => ({
+      stok: current.stok + item.qty,
+      stokLokasi:
+        item.lokasi && item.satuan ? adjustStokLokasi(current.stokLokasi, item.lokasi, item.satuan, item.qty) : current.stokLokasi,
+    }));
   }
 }
 

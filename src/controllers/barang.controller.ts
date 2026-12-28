@@ -52,7 +52,37 @@ const TEMPLATE_INSTRUCTIONS = [
   "[Opsional] default Ya",
 ];
 
-export const barangStore = new SqliteStore<Barang>("barang");
+/** The flat `stok` a barang should carry: the sum of its Stok per Lokasi, once it has any. A barang
+ * with no lokasi entries at all keeps its flat figure (an un-attributed balance from before
+ * location tracking existed). */
+function syncedStok(b: Pick<Barang, "stok" | "stokLokasi">) {
+  return b.stokLokasi?.length ? b.stokLokasi.reduce((sum, sl) => sum + sl.jumlah, 0) : b.stok;
+}
+
+/**
+ * Every write goes through here, so `stok` (what the Barang list shows) can never drift from Stok
+ * per Lokasi (what Stok Opname shows) again -- no matter which flow, present or future, forgets to
+ * move one of the two. They used to be maintained separately by each flow, and every flow that
+ * missed one (faktur without lokasi, retur penjualan, ...) left the two menus disagreeing.
+ */
+class BarangStore extends SqliteStore<Barang> {
+  async create(data: Omit<Barang, "id">) {
+    return super.create({ ...data, stok: syncedStok(data) });
+  }
+
+  async update(id: string, data: Partial<Barang>) {
+    return this.updateWithLock(id, () => data);
+  }
+
+  async updateWithLock(id: string, mutator: (current: Barang) => Partial<Barang>) {
+    return super.updateWithLock(id, (current) => {
+      const patch = mutator(current);
+      return { ...patch, stok: syncedStok({ ...current, ...patch }) };
+    });
+  }
+}
+
+export const barangStore = new BarangStore("barang");
 const store = barangStore;
 
 const TARGET_LOKASI = "GMI Harapan Indah";
@@ -397,7 +427,9 @@ export const barangController = {
 
         const unit: BarangUnit = { satuan, hargaBeli, hargaJual, conversionFactor: 1, isDefault: true };
         const stokLokasi: BarangStokLokasi[] =
-          stokAwal > 0 ? [{ satuan, lokasi: "Toko", jumlah: stokAwal }] : [];
+          // Was hard-coded to "Toko", a lokasi that doesn't exist -- imported stock then showed
+          // in the Barang list but never in Stok Opname for the real location.
+          stokAwal > 0 ? [{ satuan, lokasi: TARGET_LOKASI, jumlah: stokAwal }] : [];
 
         const barangData = {
           kode,
